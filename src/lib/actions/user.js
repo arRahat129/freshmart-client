@@ -14,6 +14,18 @@ export const actionCreateUser = async (userData) => {
     }
 };
 
+export const actionUpdateMyProfile = async (profileData) => {
+    try {
+        const result = await serverMutation('/api/users/my-profile', profileData, 'PATCH');
+        revalidatePath('/my-profile');
+        revalidatePath('/dashboard');
+        return result;
+    } catch (error) {
+        console.error('Action Error: Failed to update profile', error);
+        throw error;
+    }
+};
+
 export const actionUpdateUser = async (id, userData) => {
     try {
         const result = await serverMutation(`/api/users/${id}`, userData, 'PUT');

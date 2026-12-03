@@ -4,7 +4,7 @@ import React, { useState, useEffect, Suspense } from 'react';
 import { Button, Input, Select, ListBox, Card } from "@heroui/react";
 import Image from 'next/image';
 import { useRouter, useParams } from 'next/navigation';
-import { FiPlus, FiTrash2, FiUser, FiArrowLeft, FiUpload, FiX, FiAlertTriangle, FiShield } from "react-icons/fi";
+import { FiPlus, FiTrash2, FiUser, FiArrowLeft, FiUpload, FiX, FiAlertTriangle, FiShield, FiLock } from "react-icons/fi";
 import toast from 'react-hot-toast';
 import { uploadImage } from '@/lib/api/upload';
 import { getUserById } from '@/lib/api/user';
@@ -30,11 +30,14 @@ function EditUserForm() {
     const [targetUserRole, setTargetUserRole] = useState('');
     const [imageFile, setImageFile] = useState(null);
     const [imagePreview, setImagePreview] = useState('');
+    const [showPasswordConfirmModal, setShowPasswordConfirmModal] = useState(false);
+    const [passwordConfirmed, setPasswordConfirmed] = useState(false);
     const [showConfirmModal, setShowConfirmModal] = useState(false);
 
     const [formData, setFormData] = useState({
         name: '',
         email: '',
+        password: '',
         phone: [''],
         address: '',
         image: '',
@@ -60,6 +63,7 @@ function EditUserForm() {
                     setFormData({
                         name: u.name || '',
                         email: u.email || '',
+                        password: '',
                         phone: u.phone?.length ? u.phone : [''],
                         address: u.address || '',
                         image: u.image || '',
@@ -113,8 +117,27 @@ function EditUserForm() {
         }
     };
 
+    const hasPasswordInput = Boolean(formData.password && formData.password.trim() !== '');
+
     const handleFormSubmitClick = (e) => {
         e.preventDefault();
+        if (hasPasswordInput && !passwordConfirmed) {
+            setShowPasswordConfirmModal(true);
+            return;
+        }
+        setShowConfirmModal(true);
+    };
+
+    const handleConfirmPasswordChange = () => {
+        setPasswordConfirmed(true);
+        setShowPasswordConfirmModal(false);
+        setShowConfirmModal(true);
+    };
+
+    const handleCancelPasswordChange = () => {
+        setFormData((prev) => ({ ...prev, password: '' }));
+        setPasswordConfirmed(false);
+        setShowPasswordConfirmModal(false);
         setShowConfirmModal(true);
     };
 
@@ -135,12 +158,21 @@ function EditUserForm() {
             }
 
             const payload = {
-                ...formData,
-                image: imageUrl,
+                name: formData.name,
+                email: formData.email,
                 phone: formData.phone.filter(p => p.trim() !== ''),
+                address: formData.address,
+                image: imageUrl,
                 branchId: (!formData.branchId || formData.branchId === 'no-branch') ? null : formData.branchId,
+                employeeId: formData.employeeId,
+                role: formData.role,
+                status: formData.status,
                 updatedBy: session?.user?.employeeId
             };
+
+            if (passwordConfirmed && formData.password && formData.password.trim() !== '') {
+                payload.password = formData.password;
+            }
 
             const data = await actionUpdateUser(userId, payload);
 
@@ -238,6 +270,27 @@ function EditUserForm() {
                                     </Select.Popover>
                                 </Select>
                             </div>
+                        </div>
+
+                        <div className="space-y-1.5">
+                            <label className="text-sm font-semibold text-gray-700 flex items-center gap-1.5">
+                                <FiLock size={14} className="text-emerald-600" /> New Password (Optional)
+                            </label>
+                            <Input
+                                type="password"
+                                placeholder="Leave blank to keep current password"
+                                value={formData.password}
+                                onChange={(e) => {
+                                    setPasswordConfirmed(false);
+                                    setFormData({ ...formData, password: e.target.value });
+                                }}
+                                variant="bordered"
+                            />
+                            <p className="text-xs text-gray-400">
+                                {passwordConfirmed && hasPasswordInput
+                                    ? 'Password change confirmed for this save.'
+                                    : 'Set a new password only if resetting this user\'s password.'}
+                            </p>
                         </div>
 
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -363,6 +416,49 @@ function EditUserForm() {
                 </div>
             </Card>
 
+            {showPasswordConfirmModal && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
+                    <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-amber-100 space-y-6 relative animate-in fade-in zoom-in duration-200">
+                        <button
+                            onClick={handleCancelPasswordChange}
+                            className="absolute right-4 top-4 text-gray-400 hover:text-gray-600 transition-colors"
+                        >
+                            <FiX size={20} />
+                        </button>
+
+                        <div className="flex items-center gap-4">
+                            <div className="w-12 h-12 rounded-full bg-amber-50 text-amber-600 flex items-center justify-center shrink-0">
+                                <FiLock size={24} />
+                            </div>
+                            <div>
+                                <h3 className="text-lg font-bold text-gray-900">Confirm Password Change</h3>
+                                <p className="text-sm text-gray-500">
+                                    You entered a new password for{' '}
+                                    <span className="font-semibold text-gray-700">{formData.name || 'this user'}</span>.
+                                    Do you want to change their password?
+                                </p>
+                            </div>
+                        </div>
+
+                        <div className="flex items-center justify-end gap-3 pt-4 border-t border-gray-100">
+                            <Button
+                                variant="bordered"
+                                onPress={handleCancelPasswordChange}
+                                className="border-gray-200 text-gray-700 font-medium"
+                            >
+                                Cancel Password Change
+                            </Button>
+                            <Button
+                                onPress={handleConfirmPasswordChange}
+                                className="bg-amber-600 hover:bg-amber-700 text-white font-semibold shadow-lg shadow-amber-600/20"
+                            >
+                                Confirm Password
+                            </Button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
             {showConfirmModal && (
                 <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
                     <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-emerald-100 space-y-6 relative animate-in fade-in zoom-in duration-200">
@@ -381,7 +477,8 @@ function EditUserForm() {
                                 <h3 className="text-lg font-bold text-gray-900">Confirm Updates</h3>
                                 <p className="text-sm text-gray-500">
                                     Are you sure you want to save these modifications to user{' '}
-                                    <span className="font-semibold text-gray-700">{formData.name}</span>?
+                                    <span className="font-semibold text-gray-700">{formData.name}</span>
+                                    {passwordConfirmed && hasPasswordInput ? ' (including new password)' : ''}?
                                 </p>
                             </div>
                         </div>

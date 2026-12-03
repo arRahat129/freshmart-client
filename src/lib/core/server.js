@@ -74,5 +74,25 @@ export const serverMutation = async (
 export const handleStatusCode = async (res) => {
     if (res.status === 401) redirect('/unauthorized');
     if (res.status === 403) redirect('/forbidden');
-    return await res.json();
+
+    const contentType = res.headers.get('content-type') || '';
+    const rawText = await res.text();
+
+    if (!contentType.toLowerCase().includes('application/json')) {
+        return {
+            success: false,
+            status: res.status,
+            message: `Expected JSON from ${res.url || 'server'}, got ${contentType || 'non-JSON'} (${res.status}).`
+        };
+    }
+
+    try {
+        return JSON.parse(rawText);
+    } catch {
+        return {
+            success: false,
+            status: res.status,
+            message: `Invalid JSON response (${res.status}) from server.`
+        };
+    }
 };

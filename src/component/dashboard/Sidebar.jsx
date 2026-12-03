@@ -28,23 +28,32 @@ import {
     FiGrid,
     FiShoppingCart,
     FiFileText,
+    FiUser,
 } from 'react-icons/fi';
 import { CiSquareQuestion } from "react-icons/ci";
 import { useSession } from '@/lib/auth-client';
+
+const ALL_ROLES = ['owner', 'superadmin', 'admin', 'manager', 'cashier', 'staff'];
 
 const NAV_ITEMS = [
     {
         label: 'Home',
         href: '/',
         icon: FiHome,
-        roles: ['owner', 'superadmin', 'admin', 'manager', 'cashier', 'staff'],
+        roles: ALL_ROLES,
     },
     {
         label: 'Dashboard',
         href: '/dashboard',
         icon: FiGrid,
-        roles: ['owner', 'superadmin', 'admin', 'manager', 'cashier', 'staff'],
+        roles: ALL_ROLES,
         exact: true,
+    },
+    {
+        label: 'My Profile',
+        href: '/dashboard/my-profile',
+        icon: FiUser,
+        roles: ALL_ROLES,
     },
     {
         label: 'POS',
