@@ -1,168 +1,296 @@
 'use client';
 
-import React from 'react';
-import { Button } from "@heroui/react";
-import { FiPrinter, FiCheckCircle, FiPlusCircle } from 'react-icons/fi';
+import React, { useState } from 'react';
+import { Button, Input, Select, ListBox } from "@heroui/react";
+import { FiPrinter, FiCheckCircle, FiPlusCircle, FiClock, FiAlertTriangle, FiDollarSign } from 'react-icons/fi';
+import toast from 'react-hot-toast';
+import { actionAddPayment } from '@/lib/actions/order';
+
+const fmt = (n) => Number(n || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 const getVariantText = (item) =>
     item?.variantLabel ||
-    item?.variantValue ||
     (Array.isArray(item?.variantAttributes) && item.variantAttributes.length > 0
-        ? item.variantAttributes
-            .map((attr) => attr?.variantValue ?? attr?.attributeValue)
-            .filter(Boolean)
-            .join(' • ')
-        : '') ||
-    (Array.isArray(item?.attributes) && item.attributes.length > 0
-        ? item.attributes
-            .map((attr) => attr?.attributeValue ?? attr?.variantValue)
-            .filter(Boolean)
-            .join(' • ')
+        ? item.variantAttributes.map(a => a?.variantValue ?? a?.attributeValue).filter(Boolean).join(' • ')
         : '');
 
-export default function ReceiptDocument({ receipt, onNewSale, showActions = true }) {
-    if (!receipt) return null;
+const STATUS_CONFIG = {
+    paid:    { label: 'PAID',    color: 'text-emerald-700 bg-emerald-50 border-emerald-200' },
+    partial: { label: 'PARTIAL PAYMENT', color: 'text-amber-700 bg-amber-50 border-amber-200' },
+    unpaid:  { label: 'UNPAID', color: 'text-rose-700 bg-rose-50 border-rose-200' },
+};
 
-    const items = Array.isArray(receipt.items) ? receipt.items : [];
-    const customer = receipt.customer || {};
+function AddPaymentSection({ order, onPaymentAdded }) {
+    const [amount, setAmount] = useState('');
+    const [method, setMethod] = useState('Cash');
+    const [reference, setReference] = useState('');
+    const [loading, setLoading] = useState(false);
 
-    const handleDownloadPdf = () => {
-        window.print();
+    const maxPayable = Number((order.balanceDue || 0).toFixed(2));
+
+    const handleSubmit = async (e) => {
+        e.preventDefault();
+        const payAmount = Number(amount);
+        if (!payAmount || payAmount <= 0) {
+            toast.error('Enter a valid payment amount.');
+            return;
+        }
+        if (payAmount > maxPayable) {
+            toast.error(`Amount cannot exceed balance due of ৳${fmt(maxPayable)}.`);
+            return;
+        }
+
+        setLoading(true);
+        const toastId = toast.loading('Recording payment...');
+        try {
+            const orderId = String(order._id || order.id);
+            const res = await actionAddPayment(orderId, {
+                amount: payAmount,
+                method,
+                reference: reference.trim(),
+                note: `Installment payment via ${method}`
+            });
+            if (res?.success) {
+                toast.success(
+                    res.data?.paymentStatus === 'paid'
+                        ? 'Order fully paid!'
+                        : `৳${fmt(payAmount)} recorded. ৳${fmt(res.data?.balanceDue)} still due.`,
+                    { id: toastId }
+                );
+                setAmount('');
+                setReference('');
+                if (onPaymentAdded) onPaymentAdded(res.data);
+            } else {
+                toast.error(res?.message || 'Failed to record payment.', { id: toastId });
+            }
+        } catch (err) {
+            toast.error(err.message || 'An error occurred.', { id: toastId });
+        } finally {
+            setLoading(false);
+        }
     };
 
     return (
-        <div className="max-w-2xl mx-auto space-y-6">
+        <div className="border border-amber-200 bg-amber-50/60 rounded-xl p-4 space-y-3 print:hidden">
+            <div className="flex items-center gap-2">
+                <FiDollarSign size={15} className="text-amber-600 shrink-0" />
+                <p className="text-sm font-bold text-amber-800">Record Installment Payment</p>
+                <span className="ml-auto text-xs font-semibold text-amber-700">
+                    Balance Due: ৳{fmt(maxPayable)}
+                </span>
+            </div>
+
+            <form onSubmit={handleSubmit} className="grid grid-cols-1 sm:grid-cols-4 gap-2 items-end">
+                <div className="sm:col-span-1 space-y-1">
+                    <label className="text-xs font-semibold text-gray-700">Amount (৳)</label>
+                    <Input
+                        size="sm"
+                        type="number"
+                        min="1"
+                        max={maxPayable}
+                        step="0.01"
+                        placeholder={`Max ${fmt(maxPayable)}`}
+                        value={amount}
+                        onChange={e => setAmount(e.target.value)}
+                        variant="bordered"
+                        required
+                    />
+                </div>
+                <div className="sm:col-span-1 space-y-1">
+                    <label className="text-xs font-semibold text-gray-700">Method</label>
+                    <Select
+                        size="sm"
+                        selectedKey={method}
+                        onSelectionChange={k => setMethod(k || 'Cash')}
+                        variant="bordered"
+                    >
+                        <Select.Trigger><Select.Value /><Select.Indicator /></Select.Trigger>
+                        <Select.Popover>
+                            <ListBox>
+                                {['Cash', 'Card', 'bKash', 'Nagad'].map(m => (
+                                    <ListBox.Item key={m} id={m} textValue={m}>{m}<ListBox.ItemIndicator /></ListBox.Item>
+                                ))}
+                            </ListBox>
+                        </Select.Popover>
+                    </Select>
+                </div>
+                <div className="sm:col-span-1 space-y-1">
+                    <label className="text-xs font-semibold text-gray-700">Reference <span className="font-normal text-gray-400">(opt.)</span></label>
+                    <Input
+                        size="sm"
+                        placeholder="TxnID / note"
+                        value={reference}
+                        onChange={e => setReference(e.target.value)}
+                        variant="bordered"
+                    />
+                </div>
+                <Button
+                    type="submit"
+                    size="sm"
+                    isLoading={loading}
+                    className="bg-amber-600 hover:bg-amber-700 text-white font-semibold h-9"
+                >
+                    Record
+                </Button>
+            </form>
+        </div>
+    );
+}
+
+export default function ReceiptDocument({ order, onNewSale, showActions = true, onPaymentAdded }) {
+    if (!order) return null;
+
+    const items = Array.isArray(order.items) ? order.items : [];
+    const payments = Array.isArray(order.payments) ? order.payments : [];
+    const customer = order.customerSnapshot || order.customer || {};
+    const statusCfg = STATUS_CONFIG[order.paymentStatus] || STATUS_CONFIG.unpaid;
+    const isDue = order.paymentStatus === 'partial' || order.paymentStatus === 'unpaid';
+
+    return (
+        <div className="max-w-2xl mx-auto space-y-5">
             {showActions && (
-                <div className="flex items-center justify-between bg-emerald-50 border border-emerald-200 p-4 rounded-2xl print:hidden">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-emerald-50 border border-emerald-200 p-4 rounded-2xl print:hidden">
                     <div className="flex items-center gap-3">
-                        <FiCheckCircle className="text-emerald-600 shrink-0" size={24} />
+                        {order.paymentStatus === 'paid'
+                            ? <FiCheckCircle className="text-emerald-600 shrink-0" size={22} />
+                            : <FiClock className="text-amber-500 shrink-0" size={22} />
+                        }
                         <div>
-                            <h3 className="font-bold text-emerald-900 text-sm">Payment Recorded & Stock Updated</h3>
-                            <p className="text-xs text-emerald-700">Receipt #{receipt.receiptNumber}</p>
+                            <h3 className="font-bold text-emerald-900 text-sm">
+                                {order.paymentStatus === 'paid'
+                                    ? 'Order Paid & Confirmed'
+                                    : order.paymentStatus === 'partial'
+                                        ? 'Partial Payment — Balance Remaining'
+                                        : 'Order Created — Awaiting Payment'}
+                            </h3>
+                            <p className="text-xs text-emerald-700">Order #{order.orderNumber}</p>
                         </div>
                     </div>
-                    <div className="flex items-center gap-3">
-                        <Button
-                            variant="bordered"
-                            onPress={handleDownloadPdf}
-                            className="bg-white border-emerald-300 text-emerald-800 font-semibold"
-                        >
-                            <FiPrinter size={16} className="mr-1.5" /> Download / Print PDF
+                    <div className="flex items-center gap-2">
+                        <Button variant="bordered" onPress={() => window.print()} className="bg-white border-emerald-300 text-emerald-800 font-semibold text-sm">
+                            <FiPrinter size={15} className="mr-1" /> Print
                         </Button>
-                        <Button
-                            onPress={onNewSale}
-                            className="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold"
-                        >
-                            <FiPlusCircle size={16} className="mr-1.5" /> New Sale
-                        </Button>
+                        {onNewSale && (
+                            <Button onPress={onNewSale} className="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-sm">
+                                <FiPlusCircle size={15} className="mr-1" /> New Sale
+                            </Button>
+                        )}
                     </div>
                 </div>
             )}
 
+            {isDue && (
+                <AddPaymentSection order={order} onPaymentAdded={onPaymentAdded} />
+            )}
+
             <div
                 id="printable-receipt"
-                className="bg-white border border-gray-200 rounded-2xl p-8 shadow-xl print:shadow-none print:border-none print:p-0 space-y-6 text-gray-800"
+                className="bg-white border border-gray-200 rounded-2xl p-7 shadow-xl print:shadow-none print:border-none print:p-0 space-y-5 text-gray-800"
             >
-                <div className="text-center border-b border-dashed border-gray-300 pb-5 space-y-1">
-                    <h1 className="text-2xl font-extrabold tracking-tight text-gray-900">FRESHMART</h1>
-                    <p className="text-sm font-semibold text-emerald-700">{receipt.branchName || 'Branch Store'}</p>
-                    {receipt.branchAddress && <p className="text-xs text-gray-500">{receipt.branchAddress}</p>}
-                    {receipt.branchPhones?.length > 0 && (
-                        <p className="text-xs text-gray-500">Tel: {receipt.branchPhones.join(', ')}</p>
-                    )}
+                <div className="text-center border-b border-dashed border-gray-300 pb-4 space-y-1">
+                    <h1 className="text-xl font-extrabold tracking-tight text-gray-900">FRESHMART</h1>
+                    <p className="text-sm font-semibold text-emerald-700">{order.branchName || 'Branch Store'}</p>
+                    {order.branchAddress && <p className="text-xs text-gray-500">{order.branchAddress}{order.branchCity ? `, ${order.branchCity}` : ''}</p>}
+                    {order.branchPhones?.length > 0 && <p className="text-xs text-gray-500">Tel: {order.branchPhones.join(', ')}</p>}
                 </div>
 
-                <div className="grid grid-cols-2 gap-4 text-xs border-b border-dashed border-gray-300 pb-4">
+                <div className="grid grid-cols-2 gap-3 text-xs border-b border-dashed border-gray-300 pb-4">
                     <div className="space-y-1">
-                        <p><span className="text-gray-400">Receipt No:</span> <span className="font-mono font-bold">{receipt.receiptNumber}</span></p>
-                        <p><span className="text-gray-400">Date:</span> {new Date(receipt.createdAt).toLocaleString()}</p>
-                        <p><span className="text-gray-400">Payment:</span> <span className="font-semibold">{receipt.paymentMethod}</span></p>
+                        <p><span className="text-gray-400">Order No:</span> <span className="font-mono font-bold">{order.orderNumber}</span></p>
+                        <p><span className="text-gray-400">Date:</span> {new Date(order.createdAt).toLocaleString()}</p>
+                        <p><span className="text-gray-400">Cashier:</span> <span className="font-semibold">{order.cashierName}</span></p>
                     </div>
                     <div className="space-y-1 text-right">
-                        <p><span className="text-gray-400">Cashier:</span> <span className="font-semibold">{receipt.cashierName}</span></p>
-                        {customer.name && (
-                            <p><span className="text-gray-400">Customer:</span> <span className="font-semibold">{customer.name}</span></p>
-                        )}
-                        {customer.phone && (
-                            <p><span className="text-gray-400">Phone:</span> {customer.phone}</p>
-                        )}
-                        {customer.email && (
-                            <p><span className="text-gray-400">Email:</span> {customer.email}</p>
-                        )}
-                        {customer.address && (
-                            <p><span className="text-gray-400">Address:</span> {customer.address}</p>
-                        )}
+                        <p>
+                            <span className={`inline-block px-2 py-0.5 rounded-full text-[11px] font-bold border ${statusCfg.color}`}>
+                                {statusCfg.label}
+                            </span>
+                        </p>
+                        {customer.name && <p><span className="text-gray-400">Customer:</span> <span className="font-semibold">{customer.name}</span></p>}
+                        {customer.phone && <p><span className="text-gray-400">Phone:</span> {customer.phone}</p>}
+                        {customer.email && <p><span className="text-gray-400">Email:</span> {customer.email}</p>}
+                        {customer.address && <p><span className="text-gray-400">Address:</span> {customer.address}</p>}
                     </div>
                 </div>
 
-                <div>
-                    <table className="w-full text-left text-xs">
-                        <thead>
-                            <tr className="border-b border-gray-200 text-gray-500 uppercase">
-                                <th className="py-2">Product & Variant</th>
-                                <th className="py-2 text-right">Price</th>
-                                <th className="py-2 text-center">Qty</th>
-                                <th className="py-2 text-right">Total</th>
-                            </tr>
-                        </thead>
-                        <tbody className="divide-y divide-gray-100">
-                            {items.map((item, idx) => {
-                                const variantText = getVariantText(item);
-                                const itemKey = `${item.recordId || item.productId || item.variantSku || 'item'}-${item.variantSku || idx}`;
+                <table className="w-full text-left text-xs">
+                    <thead>
+                        <tr className="border-b border-gray-200 text-gray-500 uppercase">
+                            <th className="py-2">Product & Variant</th>
+                            <th className="py-2 text-right">Price</th>
+                            <th className="py-2 text-center">Qty</th>
+                            <th className="py-2 text-right">Total</th>
+                        </tr>
+                    </thead>
+                    <tbody className="divide-y divide-gray-100">
+                        {items.map((item, idx) => {
+                            const variantText = getVariantText(item);
+                            return (
+                                <tr key={`${item.variantSku || idx}-${idx}`}>
+                                    <td className="py-2.5 pr-2">
+                                        <p className="font-bold text-gray-900">{item.productName}</p>
+                                        <p className="text-[11px] text-gray-500">{item.variantSku}{variantText ? ` (${variantText})` : ''}</p>
+                                    </td>
+                                    <td className="py-2.5 text-right whitespace-nowrap">৳{fmt(item.unitPrice)}</td>
+                                    <td className="py-2.5 text-center font-semibold">{item.quantity}</td>
+                                    <td className="py-2.5 text-right font-bold text-gray-900 whitespace-nowrap">৳{fmt(item.lineTotal)}</td>
+                                </tr>
+                            );
+                        })}
+                    </tbody>
+                </table>
 
-                                return (
-                                    <tr key={itemKey}>
-                                        <td className="py-2.5 pr-2">
-                                            <p className="font-bold text-gray-900">{item.productName}</p>
-                                            <p className="text-[11px] text-gray-500">
-                                                {item.variantSku}{variantText ? ` (${variantText})` : ''}
-                                            </p>
-                                        </td>
-                                        <td className="py-2.5 text-right">৳{Number(item.unitPrice).toLocaleString()}</td>
-                                        <td className="py-2.5 text-center font-semibold">{item.quantity}</td>
-                                        <td className="py-2.5 text-right font-bold text-gray-900">
-                                            ৳{Number(item.lineTotal).toLocaleString()}
-                                        </td>
-                                    </tr>
-                                );
-                            })}
-                        </tbody>
-                    </table>
-                </div>
-
-                <div className="border-t border-dashed border-gray-300 pt-4 space-y-2 text-sm">
+                <div className="border-t border-dashed border-gray-300 pt-4 space-y-1.5 text-sm">
                     <div className="flex justify-between text-gray-600">
-                        <span>Products Subtotal</span>
-                        <span className="font-semibold">৳{Number(receipt.subtotal).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                        <span>Subtotal</span><span className="font-semibold">৳{fmt(order.subtotal)}</span>
                     </div>
-
-                    {Number(receipt.discountPercentage) > 0 && (
+                    {Number(order.discountPercentage) > 0 && (
                         <div className="flex justify-between text-emerald-700">
-                            <span>Discount ({receipt.discountPercentage}%)</span>
-                            <span>- ৳{Number(receipt.discountAmount).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                            <span>Discount ({order.discountPercentage}%)</span>
+                            <span>- ৳{fmt(order.discountAmount)}</span>
                         </div>
                     )}
-
-                    {Number(receipt.vatPercentage) > 0 && (
+                    {Number(order.vatPercentage) > 0 && (
                         <div className="flex justify-between text-gray-600">
-                            <span>VAT / Tax ({receipt.vatPercentage}%)</span>
-                            <span>+ ৳{Number(receipt.vatAmount).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                            <span>VAT ({order.vatPercentage}%)</span>
+                            <span>+ ৳{fmt(order.vatAmount)}</span>
                         </div>
                     )}
-
-                    <div className="flex justify-between text-lg font-extrabold text-gray-900 pt-3 border-t border-gray-200">
-                        <span>Total Bill</span>
-                        <span>৳{Number(receipt.totalBill).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                    <div className="flex justify-between text-base font-extrabold text-gray-900 pt-2 border-t border-gray-200">
+                        <span>Total Bill</span><span>৳{fmt(order.totalBill)}</span>
                     </div>
+                    <div className="flex justify-between text-sm text-emerald-700">
+                        <span>Amount Paid</span><span className="font-bold">৳{fmt(order.amountPaid)}</span>
+                    </div>
+                    {Number(order.balanceDue) > 0 && (
+                        <div className="flex justify-between text-sm font-bold text-amber-600">
+                            <span>Balance Due</span><span>৳{fmt(order.balanceDue)}</span>
+                        </div>
+                    )}
                 </div>
 
-                {receipt.note && (
-                    <div className="text-xs text-gray-500 bg-gray-50 p-3 rounded-lg">
-                        <span className="font-semibold">Note:</span> {receipt.note}
+                {payments.length > 0 && (
+                    <div className="border-t border-dashed border-gray-300 pt-3 space-y-1.5">
+                        <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider">Payment History ({payments.length})</p>
+                        {payments.map((p, idx) => (
+                            <div key={idx} className="flex justify-between text-xs text-gray-600">
+                                <span>
+                                    #{idx + 1} · {p.method}{p.reference ? ` (${p.reference})` : ''} · {new Date(p.createdAt).toLocaleDateString()}
+                                    {p.note && p.note !== `Installment payment via ${p.method}` ? ` · ${p.note}` : ''}
+                                </span>
+                                <span className="font-semibold text-emerald-700">৳{fmt(p.amount)}</span>
+                            </div>
+                        ))}
                     </div>
                 )}
 
-                <div className="text-center text-[11px] text-gray-400 pt-4 border-t border-dashed border-gray-200">
+                {order.note && (
+                    <div className="text-xs text-gray-500 bg-gray-50 p-3 rounded-lg">
+                        <span className="font-semibold">Note:</span> {order.note}
+                    </div>
+                )}
+
+                <div className="text-center text-[11px] text-gray-400 pt-3 border-t border-dashed border-gray-200">
                     Thank you for shopping at FreshMart!
                 </div>
             </div>

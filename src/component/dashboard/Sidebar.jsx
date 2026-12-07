@@ -68,6 +68,12 @@ const NAV_ITEMS = [
         roles: ['owner', 'superadmin', 'admin', 'manager', 'cashier'],
     },
     {
+        label: 'Customers',
+        href: '/dashboard/customers',
+        icon: FiUsers,
+        roles: ['owner', 'superadmin', 'admin', 'manager', 'cashier'],
+    },
+    {
         label: 'Branches',
         href: '/dashboard/owner/branches',
         icon: FiGitBranch,

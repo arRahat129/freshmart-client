@@ -4,9 +4,10 @@ import React, { useState, useEffect, useMemo } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
 import { Button, Card } from '@heroui/react';
-import { FiEye, FiDownload, FiPlusCircle, FiFileText, FiUser, FiShoppingBag, FiLayers } from 'react-icons/fi';
+import { FiEye, FiDownload, FiPlusCircle, FiFileText, FiUser, FiShoppingBag, FiLayers, FiSearch, FiX } from 'react-icons/fi';
 import { useSession } from '@/lib/auth-client';
 import { getAllReceipts } from '@/lib/api/checkout';
+import { getAllOrders } from '@/lib/api/order';
 import { getAllBranches } from '@/lib/api/branch';
 import ReceiptViewModal from '@/component/dashboard/pos/ReceiptViewModal';
 
@@ -29,20 +30,17 @@ const DEFAULT_BRANCH_THEME = {
 };
 
 const getItemStats = (receipt) => {
+    if (receipt?.totalQuantity !== undefined || receipt?.itemCount !== undefined) {
+        return {
+            totalPieces: Number(receipt.totalQuantity || 0),
+            productCount: Number(receipt.itemCount || 0),
+        };
+    }
     const items = Array.isArray(receipt?.items) ? receipt.items : [];
+    if (items.length === 0) return { totalPieces: null, productCount: null };
     const totalPieces = items.reduce((sum, item) => sum + Number(item?.quantity || 0), 0);
-
-    const uniqueProducts = new Set(
-        items.map((item) => String(item?.productId || item?.productName || item?.variantSku || ''))
-    );
-    const productCount = Array.from(uniqueProducts).filter(Boolean).length || items.length;
-
-    const uniqueVariants = new Set(
-        items.map((item) => String(item?.variantSku || item?.variantLabel || `${item?.productName || ''}-${item?.quantity || ''}`))
-    );
-    const variantCount = Array.from(uniqueVariants).filter(Boolean).length || items.length;
-
-    return { totalPieces, productCount, variantCount };
+    const uniqueProducts = new Set(items.map(i => String(i?.productId || i?.productName || i?.variantSku || '')).filter(Boolean));
+    return { totalPieces, productCount: uniqueProducts.size || items.length };
 };
 
 const formatDate = (dateVal) => {
@@ -86,6 +84,11 @@ export default function ReceiptsPage() {
     const isTopRole = TOP_ROLES.has(role);
     const userBranchId = extractId(session?.user?.branchId);
 
+    const [searchInput, setSearchInput] = useState('');
+    const [search, setSearch] = useState('');
+    const [paymentFilter, setPaymentFilter] = useState('');
+    const [selectedBranchFilter, setSelectedBranchFilter] = useState('');
+
     const [receipts, setReceipts] = useState([]);
     const [branches, setBranches] = useState([]);
     const [loading, setLoading] = useState(true);
@@ -107,7 +110,11 @@ export default function ReceiptsPage() {
 
             try {
                 const [res, branchList] = await Promise.all([
-                    getAllReceipts(isTopRole ? '' : userBranchId),
+                    getAllOrders({
+                        branchId: isTopRole ? selectedBranchFilter : userBranchId,
+                        search,
+                        paymentStatus: paymentFilter,
+                    }),
                     isTopRole ? loadBranchesFromApi().catch(() => []) : Promise.resolve([])
                 ]);
                 if (!active) return;
@@ -148,7 +155,7 @@ export default function ReceiptsPage() {
         return () => {
             active = false;
         };
-    }, [sessionPending, isTopRole, userBranchId]);
+    }, [sessionPending, isTopRole, userBranchId, search, paymentFilter, selectedBranchFilter]);
 
     const branchStyleMap = useMemo(() => {
         const orderedIds = [];
@@ -197,7 +204,7 @@ export default function ReceiptsPage() {
 
     const handleOpenModal = (receipt, shouldPrint = false) => {
         setSelectedReceipt(receipt);
-        setSelectedReceiptId(String(receipt?._id || receipt?.receiptNumber || ''));
+        setSelectedReceiptId(String(receipt?._id || receipt?.orderNumber || receipt?.receiptNumber || ''));
         setAutoPrint(shouldPrint);
         setIsModalOpen(true);
     };
@@ -292,6 +299,75 @@ export default function ReceiptsPage() {
                 )}
             </div>
 
+            <div className="flex flex-col sm:flex-row gap-3 bg-white border border-gray-200 rounded-2xl px-4 py-3 shadow-sm">
+                <div className="flex gap-2 flex-1">
+                    <div className="relative flex-1">
+                        <FiSearch className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" size={14} />
+                        <input
+                            type="text"
+                            placeholder="Search by Order ID, customer name, email or phone..."
+                            value={searchInput}
+                            onChange={e => setSearchInput(e.target.value)}
+                            onKeyDown={e => { if (e.key === 'Enter') setSearch(searchInput.trim()); }}
+                            className="w-full h-9 pl-9 pr-3 text-sm bg-gray-50 border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500 text-gray-800"
+                        />
+                        {searchInput && (
+                            <button
+                                type="button"
+                                onClick={() => { setSearchInput(''); setSearch(''); }}
+                                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
+                            >
+                                <FiX size={13} />
+                            </button>
+                        )}
+                    </div>
+                    <button
+                        type="button"
+                        onClick={() => setSearch(searchInput.trim())}
+                        className="h-9 px-4 bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold rounded-lg transition-colors shrink-0"
+                    >
+                        Search
+                    </button>
+                </div>
+
+                <div className="flex gap-2">
+                    {isTopRole && branches.length > 0 && (
+                        <select
+                            value={selectedBranchFilter}
+                            onChange={e => setSelectedBranchFilter(e.target.value)}
+                            className="h-9 px-3 text-sm bg-gray-50 border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500 text-gray-700"
+                        >
+                            <option value="">All Branches</option>
+                            {branches.map(b => {
+                                const id = extractId(b._id || b.id);
+                                return <option key={id} value={id}>{b.name || b.branchName}</option>;
+                            })}
+                        </select>
+                    )}
+
+                    <select
+                        value={paymentFilter}
+                        onChange={e => setPaymentFilter(e.target.value)}
+                        className="h-9 px-3 text-sm bg-gray-50 border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500 text-gray-700"
+                    >
+                        <option value="">All Statuses</option>
+                        <option value="paid">Paid</option>
+                        <option value="partial">Partial</option>
+                        <option value="unpaid">Unpaid</option>
+                    </select>
+
+                    {(search || paymentFilter || selectedBranchFilter) && (
+                        <button
+                            type="button"
+                            onClick={() => { setSearch(''); setSearchInput(''); setPaymentFilter(''); setSelectedBranchFilter(''); }}
+                            className="h-9 px-3 text-sm bg-gray-100 hover:bg-gray-200 text-gray-700 font-medium rounded-lg transition-colors shrink-0"
+                        >
+                            Reset
+                        </button>
+                    )}
+                </div>
+            </div>
+
             {loading ? (
                 <Card className="p-12 text-center border border-gray-200 rounded-2xl bg-white text-sm text-gray-500">
                     Loading receipts...
@@ -300,15 +376,19 @@ export default function ReceiptsPage() {
                 <Card className="p-12 text-center border border-gray-200 rounded-2xl bg-white space-y-2">
                     <FiFileText size={36} className="mx-auto text-gray-300" />
                     <p className="font-semibold text-gray-700">No receipts found</p>
-                    <p className="text-xs text-gray-400">Completed POS checkouts will appear here.</p>
+                    <p className="text-xs text-gray-400">
+                        {search || paymentFilter || selectedBranchFilter
+                            ? 'No orders match your search. Try different terms or clear the filters.'
+                            : 'Completed POS checkouts will appear here.'}
+                    </p>
                 </Card>
             ) : (
                 <>
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4 lg:hidden">
                         {receipts.map((receipt) => {
                             const { totalPieces, productCount, variantCount } = getItemStats(receipt);
-                            const customerName = receipt?.customer?.name || 'Walk-in Customer';
-                            const customerContact = receipt?.customer?.phone || receipt?.customer?.email || '';
+                            const customerName = receipt?.customerSnapshot?.name || receipt?.customer?.name || 'Walk-in Customer';
+                            const customerContact = receipt?.customerSnapshot?.phone || receipt?.customerSnapshot?.email || receipt?.customer?.phone || receipt?.customer?.email || '';
                             const branchMeta = getBranchMeta(receipt);
 
                             return (
@@ -319,8 +399,13 @@ export default function ReceiptsPage() {
                                     <div className="flex items-start justify-between gap-2 border-b border-gray-100 pb-3">
                                         <div>
                                             <p className="text-xs font-mono font-bold text-emerald-700">
-                                                {receipt.receiptNumber}
+                                                {receipt.orderNumber || receipt.receiptNumber}
                                             </p>
+                                            {receipt.paymentStatus && receipt.paymentStatus !== 'paid' && (
+                                                <span className={`inline-block mt-1 text-[10px] font-bold px-2 py-0.5 rounded-full border ${receipt.paymentStatus === 'partial' ? 'bg-amber-50 text-amber-700 border-amber-200' : 'bg-rose-50 text-rose-700 border-rose-200'}`}>
+                                                    {receipt.paymentStatus === 'partial' ? `PARTIAL · Due ৳${Number(receipt.balanceDue || 0).toLocaleString()}` : 'UNPAID'}
+                                                </span>
+                                            )}
                                             {isTopRole && (
                                                 <span className={`inline-flex items-center gap-1.5 text-[11px] font-semibold px-2 py-0.5 rounded-full border mt-1 ${branchMeta.theme.badge}`}>
                                                     <span className={`w-1.5 h-1.5 rounded-full ${branchMeta.theme.dot}`} />
@@ -357,7 +442,7 @@ export default function ReceiptsPage() {
                                             <FiShoppingBag size={14} className="text-emerald-600" /> Total Items Bought
                                         </span>
                                         <span className="font-bold text-emerald-800">
-                                            {totalPieces} pcs ({productCount} {productCount === 1 ? 'product' : 'products'} • {variantCount} {variantCount === 1 ? 'variant' : 'variants'})
+                                            {totalPieces !== null ? `${totalPieces} pcs (${productCount} ${productCount === 1 ? 'line item' : 'line items'})` : '— (open to view)'}
                                         </span>
                                     </div>
 
@@ -400,15 +485,20 @@ export default function ReceiptsPage() {
                                 <tbody className="divide-y divide-gray-100">
                                     {receipts.map((receipt) => {
                                         const { totalPieces, productCount, variantCount } = getItemStats(receipt);
-                                        const customerName = receipt?.customer?.name || 'Walk-in Customer';
-                                        const customerContact = receipt?.customer?.phone || receipt?.customer?.email || '';
+                                        const customerName = receipt?.customerSnapshot?.name || receipt?.customer?.name || 'Walk-in Customer';
+                                        const customerContact = receipt?.customerSnapshot?.phone || receipt?.customerSnapshot?.email || receipt?.customer?.phone || receipt?.customer?.email || '';
                                         const branchMeta = getBranchMeta(receipt);
 
                                         return (
                                             <tr key={String(receipt._id || receipt.receiptNumber)} className="hover:bg-gray-50/70 transition-colors">
                                                 <td className="py-3.5 px-4 whitespace-nowrap">
-                                                    <p className="text-xs font-mono font-bold text-emerald-700">{receipt.receiptNumber}</p>
+                                                    <p className="text-xs font-mono font-bold text-emerald-700">{receipt.orderNumber || receipt.receiptNumber}</p>
                                                     <p className="text-xs text-gray-600 mt-0.5">{formatDate(receipt.createdAt)}</p>
+                                                    {receipt.paymentStatus && receipt.paymentStatus !== 'paid' && (
+                                                        <span className={`inline-block mt-1 text-[10px] font-bold px-2 py-0.5 rounded-full border ${receipt.paymentStatus === 'partial' ? 'bg-amber-50 text-amber-700 border-amber-200' : 'bg-rose-50 text-rose-700 border-rose-200'}`}>
+                                                            {receipt.paymentStatus === 'partial' ? `PARTIAL · Due ৳${Number(receipt.balanceDue || 0).toLocaleString()}` : 'UNPAID'}
+                                                        </span>
+                                                    )}
                                                 </td>
 
                                                 {isTopRole && (
@@ -439,9 +529,9 @@ export default function ReceiptsPage() {
                                                 </td>
 
                                                 <td className="py-3.5 px-4">
-                                                    <p className="text-xs font-bold text-gray-900">{totalPieces} pcs</p>
+                                                    <p className="text-xs font-bold text-gray-900">{totalPieces !== null ? `${totalPieces} pcs` : '—'}</p>
                                                     <p className="text-xs text-gray-500">
-                                                        {productCount} {productCount === 1 ? 'product' : 'products'} • {variantCount} {variantCount === 1 ? 'variant' : 'variants'}
+                                                        {productCount !== null ? `${productCount} ${productCount === 1 ? 'line item' : 'line items'}` : 'Open to view details'}
                                                     </p>
                                                 </td>
 
