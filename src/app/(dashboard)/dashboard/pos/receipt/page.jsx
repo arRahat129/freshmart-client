@@ -153,8 +153,10 @@ export default function MoneyReceiptPage() {
     };
 
     const handleNewSale = () => {
+        setCart([]);
+        setGeneratedOrder(null);
         sessionStorage.removeItem('freshmart_pos_cart');
-        router.push('/dashboard/pos');
+        router.push('/dashboard/pos?newSale=1');
     };
 
     if (generatedOrder) {

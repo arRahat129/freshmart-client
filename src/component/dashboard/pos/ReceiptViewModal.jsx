@@ -4,7 +4,7 @@ import React, { useEffect, useState, useCallback } from 'react';
 import { Button } from '@heroui/react';
 import { FiX, FiPrinter } from 'react-icons/fi';
 import { getOrderById } from '@/lib/api/order';
-import ReceiptDocument from '@/component/dashboard/pos/ReceiptDocument';
+import ReceiptDocument, { RECEIPT_PRINT_EVENT } from '@/component/dashboard/pos/ReceiptDocument';
 
 export default function ReceiptViewModal({
     isOpen,
@@ -20,36 +20,52 @@ export default function ReceiptViewModal({
     const targetId = receiptId || initialReceipt?._id || initialReceipt?.orderNumber || initialReceipt?.receiptNumber || '';
     const order = fetchedOrder || initialReceipt;
 
-    const loadOrder = useCallback(async () => {
-        if (!targetId) return;
-        setError('');
-        setLoading(true);
-        try {
-            const res = await getOrderById(targetId);
-            if (res?.success && res?.data) {
-                setFetchedOrder(res.data);
-            } else if (!initialReceipt) {
-                setError(res?.message || 'Unable to load order details.');
-            }
-        } catch (err) {
-            if (!initialReceipt) {
-                setError(err?.message || 'Unable to load order details.');
-            }
-        } finally {
-            setLoading(false);
-        }
-    }, [targetId, initialReceipt]);
+    const dispatchReceiptPrint = useCallback(() => {
+        if (typeof window === 'undefined') return;
+        window.dispatchEvent(new CustomEvent(RECEIPT_PRINT_EVENT));
+    }, []);
 
     useEffect(() => {
-        if (!isOpen) return;
-        loadOrder();
-    }, [isOpen, loadOrder]);
+        if (!isOpen || !targetId) return;
+
+        let cancelled = false;
+        Promise.resolve().then(() => {
+            if (cancelled) return;
+            setError('');
+            setLoading(true);
+        });
+
+        getOrderById(targetId)
+            .then((res) => {
+                if (cancelled) return;
+                if (res?.success && res?.data) {
+                    setFetchedOrder(res.data);
+                } else if (!initialReceipt) {
+                    setError(res?.message || 'Unable to load order details.');
+                }
+            })
+            .catch((err) => {
+                if (cancelled) return;
+                if (!initialReceipt) {
+                    setError(err?.message || 'Unable to load order details.');
+                }
+            })
+            .finally(() => {
+                if (!cancelled) {
+                    setLoading(false);
+                }
+            });
+
+        return () => {
+            cancelled = true;
+        };
+    }, [isOpen, targetId, initialReceipt]);
 
     useEffect(() => {
         if (!isOpen || !autoPrint || !order || loading) return;
-        const timer = setTimeout(() => window.print(), 300);
+        const timer = setTimeout(() => dispatchReceiptPrint(), 300);
         return () => clearTimeout(timer);
-    }, [isOpen, autoPrint, order, loading]);
+    }, [isOpen, autoPrint, order, loading, dispatchReceiptPrint]);
 
     if (!isOpen) return null;
 
@@ -83,7 +99,7 @@ export default function ReceiptViewModal({
                             <Button
                                 size="sm"
                                 variant="bordered"
-                                onPress={() => window.print()}
+                                onPress={dispatchReceiptPrint}
                                 className="border-emerald-300 text-emerald-800 font-semibold text-xs"
                             >
                                 <FiPrinter size={13} className="mr-1" /> Print

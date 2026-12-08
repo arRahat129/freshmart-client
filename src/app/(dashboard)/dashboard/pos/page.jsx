@@ -1,8 +1,8 @@
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { Suspense, useState, useEffect, useCallback, useSyncExternalStore } from 'react';
 import { Input, Button, Card } from "@heroui/react";
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import Image from 'next/image';
 import { FiSearch, FiPlus, FiPackage } from 'react-icons/fi';
 import toast from 'react-hot-toast';
@@ -10,6 +10,67 @@ import { useSession } from '@/lib/auth-client';
 import { searchBranchProductsBySku } from '@/lib/api/checkout';
 import QuantitySelectModal from '@/component/dashboard/pos/QuantitySelectModal';
 import CartSidebar from '@/component/dashboard/pos/CartSidebar';
+
+const CART_STORAGE_KEY = 'freshmart_pos_cart';
+const EMPTY_CART = [];
+let cachedRawCart = null;
+let cachedCartSnapshot = EMPTY_CART;
+const cartListeners = new Set();
+
+const emitCartChange = () => {
+    cachedRawCart = null;
+    cartListeners.forEach((listener) => listener());
+};
+
+const subscribeCart = (listener) => {
+    cartListeners.add(listener);
+    const onStorage = (e) => {
+        if (!e || e.key === CART_STORAGE_KEY || e.key === null) {
+            cachedRawCart = null;
+            listener();
+        }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => {
+        cartListeners.delete(listener);
+        window.removeEventListener('storage', onStorage);
+    };
+};
+
+const getCartSnapshot = () => {
+    if (typeof window === 'undefined') return EMPTY_CART;
+    const raw = window.sessionStorage.getItem(CART_STORAGE_KEY);
+    if (raw === cachedRawCart) return cachedCartSnapshot;
+    cachedRawCart = raw;
+    if (!raw) {
+        cachedCartSnapshot = EMPTY_CART;
+        return cachedCartSnapshot;
+    }
+    try {
+        const parsed = JSON.parse(raw);
+        cachedCartSnapshot = Array.isArray(parsed) ? parsed : EMPTY_CART;
+    } catch {
+        cachedCartSnapshot = EMPTY_CART;
+    }
+    return cachedCartSnapshot;
+};
+
+const getServerCartSnapshot = () => EMPTY_CART;
+
+const writeCartStorage = (nextCart) => {
+    if (typeof window === 'undefined') return;
+    if (!Array.isArray(nextCart) || nextCart.length === 0) {
+        window.sessionStorage.removeItem(CART_STORAGE_KEY);
+        cachedRawCart = null;
+        cachedCartSnapshot = EMPTY_CART;
+    } else {
+        const serialized = JSON.stringify(nextCart);
+        window.sessionStorage.setItem(CART_STORAGE_KEY, serialized);
+        cachedRawCart = serialized;
+        cachedCartSnapshot = nextCart;
+    }
+    emitCartChange();
+};
 
 const getVariantText = (item) =>
     item?.variantLabel ||
@@ -27,10 +88,19 @@ const getVariantText = (item) =>
             .join(' • ')
         : '');
 
-export default function CashierPosPage() {
+function PosCheckoutContent() {
     const router = useRouter();
+    const searchParams = useSearchParams();
     const { data: session } = useSession();
     const sessionUser = session?.user;
+
+    const isNewSale = searchParams.get('newSale') === '1';
+    const storedCart = useSyncExternalStore(
+        subscribeCart,
+        getCartSnapshot,
+        getServerCartSnapshot
+    );
+    const cart = isNewSale ? EMPTY_CART : storedCart;
 
     const [skuQuery, setSkuQuery] = useState('');
     const [products, setProducts] = useState([]);
@@ -39,22 +109,11 @@ export default function CashierPosPage() {
     const [selectedProduct, setSelectedProduct] = useState(null);
     const [isQtyModalOpen, setIsQtyModalOpen] = useState(false);
 
-    const [cart, setCart] = useState(() => {
-        if (typeof window === 'undefined') return [];
-        const saved = sessionStorage.getItem('freshmart_pos_cart');
-        if (!saved) return [];
-        try {
-            const parsed = JSON.parse(saved);
-            return Array.isArray(parsed) ? parsed : [];
-        } catch {
-            return [];
-        }
-    });
-
-    // Save cart changes to external storage
     useEffect(() => {
-        sessionStorage.setItem('freshmart_pos_cart', JSON.stringify(cart));
-    }, [cart]);
+        if (!isNewSale) return;
+        writeCartStorage(EMPTY_CART);
+        router.replace('/dashboard/pos');
+    }, [isNewSale, router]);
 
     const fetchProducts = useCallback(async (searchTerm = '') => {
         if (!sessionUser) return;
@@ -75,7 +134,6 @@ export default function CashierPosPage() {
         }
     }, [sessionUser]);
 
-    // Initial load & debounced SKU typing search
     useEffect(() => {
         const timer = setTimeout(() => {
             fetchProducts(skuQuery);
@@ -93,16 +151,16 @@ export default function CashierPosPage() {
     };
 
     const handleAddToCart = (product, qty) => {
-        setCart((prev) => {
-            const existingIndex = prev.findIndex((item) => item.variantSku === product.variantSku);
-            if (existingIndex > -1) {
-                const updated = [...prev];
-                const newQty = Math.min(product.stock, updated[existingIndex].quantity + qty);
-                updated[existingIndex] = { ...updated[existingIndex], quantity: newQty };
-                return updated;
-            }
-            return [...prev, { ...product, quantity: qty }];
-        });
+        const existingIndex = cart.findIndex((item) => item.variantSku === product.variantSku);
+        let nextCart;
+        if (existingIndex > -1) {
+            nextCart = [...cart];
+            const newQty = Math.min(product.stock, nextCart[existingIndex].quantity + qty);
+            nextCart[existingIndex] = { ...nextCart[existingIndex], quantity: newQty };
+        } else {
+            nextCart = [...cart, { ...product, quantity: qty }];
+        }
+        writeCartStorage(nextCart);
         toast.success(`Added ${qty} × ${product.productName}`);
     };
 
@@ -111,32 +169,30 @@ export default function CashierPosPage() {
             handleRemoveItem(variantSku);
             return;
         }
-        setCart((prev) =>
-            prev.map((item) =>
-                item.variantSku === variantSku ? { ...item, quantity: newQty } : item
-            )
+        const nextCart = cart.map((item) =>
+            item.variantSku === variantSku ? { ...item, quantity: newQty } : item
         );
+        writeCartStorage(nextCart);
     };
 
     const handleRemoveItem = (variantSku) => {
-        setCart((prev) => prev.filter((item) => item.variantSku !== variantSku));
+        const nextCart = cart.filter((item) => item.variantSku !== variantSku);
+        writeCartStorage(nextCart);
     };
 
     const handleClearCart = () => {
-        setCart([]);
-        sessionStorage.removeItem('freshmart_pos_cart');
+        writeCartStorage(EMPTY_CART);
     };
 
     const handleProceedToReceipt = () => {
         if (cart.length === 0) return;
-        sessionStorage.setItem('freshmart_pos_cart', JSON.stringify(cart));
+        writeCartStorage(cart);
         router.push('/dashboard/pos/receipt');
     };
 
     return (
         <div className="max-w-7xl mx-auto pb-12">
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-                {/* Left Column: SKU Search & Branch Variant Grid */}
                 <div className="lg:col-span-8 space-y-6">
                     <div className="bg-white border border-emerald-100 p-6 rounded-2xl shadow-sm space-y-4">
                         <div>
@@ -150,6 +206,7 @@ export default function CashierPosPage() {
                                 size={18}
                             />
                             <Input
+                                aria-label="Search product by SKU"
                                 placeholder="Type SKU (e.g. MAG-NITRO-PRE-500ML-BLK)..."
                                 value={skuQuery}
                                 onChange={(e) => setSkuQuery(e.target.value)}
@@ -161,7 +218,6 @@ export default function CashierPosPage() {
                         </div>
                     </div>
 
-                    {/* Product Variants Results */}
                     {loading ? (
                         <div className="text-center py-12 text-sm text-gray-500">Searching branch inventory...</div>
                     ) : products.length === 0 ? (
@@ -228,7 +284,6 @@ export default function CashierPosPage() {
                     )}
                 </div>
 
-                {/* Right Column: Side Box Customer Bag */}
                 <div className="lg:col-span-4">
                     <CartSidebar
                         cart={cart}
@@ -240,7 +295,6 @@ export default function CashierPosPage() {
                 </div>
             </div>
 
-            {/* Variant Quantity Selection Modal */}
             <QuantitySelectModal
                 isOpen={isQtyModalOpen}
                 onClose={() => setIsQtyModalOpen(false)}
@@ -248,5 +302,19 @@ export default function CashierPosPage() {
                 onAddToCart={handleAddToCart}
             />
         </div>
+    );
+}
+
+export default function CashierPosPage() {
+    return (
+        <Suspense
+            fallback={
+                <div className="max-w-7xl mx-auto py-12 text-center text-sm text-gray-500">
+                    Loading POS checkout...
+                </div>
+            }
+        >
+            <PosCheckoutContent />
+        </Suspense>
     );
 }
